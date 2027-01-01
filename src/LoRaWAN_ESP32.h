@@ -13,12 +13,16 @@ class NodePersistence {
   public:
 
     /**
-     * @brief persist.loadSession restores session data and nonces as saved by
-     *        saveSession.
+     * @brief persist.loadSession hooks the node up to persistent storage and
+     *        restores session data and nonces.
      *
-     * Figures out whether this is a fresh boot or a wakeup from sleep and
-     * restores the session information if sleep wakeup or at least the nonces
+     * Registers the RadioLib buffer callbacks, so that from then on the node
+     * itself saves its session to RTC RAM (survives deep sleep) and its
+     * nonces to RTC RAM and NVS flash (survive reset and power loss). Then
+     * restores the session if waking up from sleep, or at least the nonces
      * (to be able to start a new session) if fresh boot.
+     *
+     * Call after node->beginOTAA(), which clears whatever was restored.
      *
      * @param node  Pointer to LoRaWANNode instance.
      * @return      `true` if session data restored, `false` if this was a fresh
@@ -27,12 +31,12 @@ class NodePersistence {
     bool loadSession(LoRaWANNode* node);
 
     /**
-     * @brief persist.saveSession saves session information of a LoRaWAN node.
+     * @brief persist.saveSession makes sure the nonces are stored in NVS flash.
      *
-     * This saves the information needed to maintain your current session (which
-     * is moved to the RTC clock's RAM to survive deep sleep), as well as the
-     * information needed to start the next session, which is saved in NVS flash
-     * in case we lose the RTC RAM (reset, power loss)
+     * The node already saves its session and nonces through the callbacks
+     * registered by loadSession, so calling this before deep sleep is not
+     * strictly needed, but it doesn't hurt: flash is only written if the data
+     * changed.
      *
      * @param node Pointer to LoRaWANNode instance.
      * @return `true` if successfully saved, `false` if there was a problem.

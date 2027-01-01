@@ -5,7 +5,7 @@
 &nbsp;
 
 > [!NOTE]
-> This library, since version 1.3.0, needs RadioLib version to be at least 7.2.0.
+> This library needs RadioLib version 8.0.0 or newer.
 
 &nbsp;
 
@@ -47,12 +47,16 @@ All the functions here handle pointers to the `LoRaWANNode` instance instead of 
 
 ```cpp
 /**
- * @brief persist.loadSession restores session data and nonces as saved by
- *        saveSession.
+ * @brief persist.loadSession hooks the node up to persistent storage and
+ *        restores session data and nonces.
  *
- * Figures out whether this is a fresh boot or a wakeup from sleep and
- * restores the session information if sleep wakeup or at least the nonces
+ * Registers the RadioLib buffer callbacks, so that from then on the node
+ * itself saves its session to RTC RAM (survives deep sleep) and its
+ * nonces to RTC RAM and NVS flash (survive reset and power loss). Then
+ * restores the session if waking up from sleep, or at least the nonces
  * (to be able to start a new session) if fresh boot.
+ *
+ * Call after node->beginOTAA(), which clears whatever was restored.
  *
  * @param node Pointer to LoRaWANNode instance.
  * @return `true` if session data restored, `false` if this was a fresh
@@ -61,12 +65,12 @@ All the functions here handle pointers to the `LoRaWANNode` instance instead of 
 bool loadSession(LoRaWANNode* node);
 
 /**
- * @brief persist.saveSession saves session information of a LoRaWAN node.
+ * @brief persist.saveSession makes sure the nonces are stored in NVS flash.
  *
- * This saves the information needed to maintain your current session (which
- * is moved to the RTC clock's RAM to survive deep sleep), as well as the
- * information needed to start the next session, which is saved in NVS flash
- * in case we lose the RTC RAM (reset, power loss)
+ * The node already saves its session and nonces through the callbacks
+ * registered by loadSession, so calling this before deep sleep is not
+ * strictly needed, but it doesn't hurt: flash is only written if the data
+ * changed.
  *
  * @param node Pointer to LoRaWANNode instance.
  * @return `true` if successfully saved, `false` if there was a problem.
@@ -78,11 +82,9 @@ bool saveSession(LoRaWANNode* node);
 
 * Take any RadioLib example file, and add `#include <LoRaWAN_ESP32.h>` at the top. This will create a `persist` instance that your code can interact with.
 
-* Then put `persist.loadSession(&node)` somewhere after the node instance is created. This will return true if a previous session was saved and there was an existing session in RTC RAM, i.e. when your code is waking up from deep sleep. When `loadSession` returns `false`, one of two things might have happened: either there was no saved LoRaWAN data found at all, or only the 'nonces' were retrieved from flash. In the latter case, the nonces allow you to re-join the network in a secure way, without any messages about the devNonce being too small. 
+* Then put `persist.loadSession(&node)` after `node.beginOTAA(...)` and before `node.activateOTAA()`. This will return true if a previous session was saved and there was an existing session in RTC RAM, i.e. when your code is waking up from deep sleep, in which case `activateOTAA()` resumes that session instead of joining. When `loadSession` returns `false`, one of two things might have happened: either there was no saved LoRaWAN data found at all, or only the 'nonces' were retrieved from flash. In the latter case, the nonces allow you to re-join the network in a secure way, without any messages about the devNonce being too small. 
 
-* After joining (`beginOTAA`) and before your code tells the ESP32 to go to deep sleep, call `persist.saveSession(&node)` to save the session state. The session state lives in RTC RAM, which does have limited-lifetime issues, and when the 'nonces' (the intra-session state) change, you want to write them to flash. Nothing is ever written if it hasn't changed, so you effectively cannot call `persist.saveSession` too often. 
-
-> *Best to call* `beginOTAA` *with the* `force` *argument set to* `true` *if* `loadSession` *returns* `false`*, because you already know that the network will need to be re-joined as there is no session information anymore.*
+* From then on, RadioLib itself hands its session state and nonces to `persist` whenever they change: the session state goes to RTC RAM, the nonces go to RTC RAM and to flash. Nothing is ever written to flash if it hasn't changed. Calling `persist.saveSession(&node)` before deep sleep is optional; it just makes sure the nonces are in flash.
 
 &nbsp;
 
@@ -220,7 +222,7 @@ const char* bandName(uint16_t number);
 
 Much of the documentation above will be self-explanatory. The [managed_provisioning_data example](https://github.com/ropg/LoRaWAN_ESP32/blob/main/examples/managed_provisioning_data/managed_provisioning_data.ino) with this library shows a very simple LoRaWAN device that will prompt for its provisioning data via the serial port on first run and then will happily provide ESP32 chip temperature at deep-sleep wakeup every 15 minutes. In fact, it's the example that produced the dialog at the beginning of this README.
 
-* When using `persist.manage`, you still need to `persist.saveSession` before deep sleep.
+* `persist.manage` calls `persist.loadSession` for you, so the node saves its own state from then on. Calling `persist.saveSession` before deep sleep is optional.
 
 * Use `setConsole()` if you are not using `Serial`, e.g. when you are using the ESP32 built-in USB serial "chip" via `USBSerial`. This determines where the dialog happens if there's no provisioning data.
 

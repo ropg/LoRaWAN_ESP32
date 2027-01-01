@@ -43,7 +43,7 @@ void setup() {
 
   // initialize radio
   Serial.println("Radio init");
-  int16_t state = radio.begin();
+  int16_t state = radio.begin(ConfigLoRa_t());
   if (state != RADIOLIB_ERR_NONE) {
     Serial.println("Radio did not initialize. We'll try again later.");
     goToSleep();

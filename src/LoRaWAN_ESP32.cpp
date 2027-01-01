@@ -5,48 +5,70 @@
 Preferences nvs;
 
 // Storage in RTC RAM
-RTC_DATA_ATTR uint8_t lorawan_nonces[RADIOLIB_LORAWAN_NONCES_BUF_SIZE];
+RTC_DATA_ATTR uint8_t lorawan_nonces[RADIOLIB_LORAWAN_PERSISTENCE_BUF_SIZE];
 RTC_DATA_ATTR uint8_t lorawan_session[RADIOLIB_LORAWAN_SESSION_BUF_SIZE];
 RTC_DATA_ATTR int bootcount = 0;
+
+// Store the nonces from RTC RAM in flash. NVS only actually writes if changed.
+static bool saveNoncesToNVS() {
+  nvs.begin("lorawan");
+  bool ok = nvs.putBytes("nonces", lorawan_nonces, sizeof(lorawan_nonces)) == sizeof(lorawan_nonces);
+  nvs.end();
+  if (ok) {
+    RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] Nonces saved to NVS");
+  } else {
+    RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] There was a problem saving nonces to NVS");
+  }
+  return ok;
+}
+
+// RadioLib calls these whenever it wants its buffers stored or restored
+static void storeNonces(uint8_t* buf, size_t len) {
+  memcpy(lorawan_nonces, buf, sizeof(lorawan_nonces));
+  saveNoncesToNVS();
+}
+
+static void restoreNonces(uint8_t* buf, size_t len) {
+  memcpy(buf, lorawan_nonces, sizeof(lorawan_nonces));
+}
+
+static void storeSession(uint8_t* buf, size_t len) {
+  memcpy(lorawan_session, buf, sizeof(lorawan_session));
+}
+
+static void restoreSession(uint8_t* buf, size_t len) {
+  memcpy(buf, lorawan_session, sizeof(lorawan_session));
+}
 
 bool NodePersistence::loadSession(LoRaWANNode* node) {
   if (bootcount++ == 0) {
     RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] bootcount == 0");
-    // We woke up fresh, so restore only the nonces from flash
+    // We woke up fresh: RTC RAM holds no session, so restore only the nonces from flash
     nvs.begin("lorawan");
-    if (nvs.getBytes("nonces", lorawan_nonces, RADIOLIB_LORAWAN_NONCES_BUF_SIZE) == RADIOLIB_LORAWAN_NONCES_BUF_SIZE) {
+    if (nvs.getBytes("nonces", lorawan_nonces, sizeof(lorawan_nonces)) == sizeof(lorawan_nonces)) {
       RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] Nonces restored from NVS");
-      node->setBufferNonces(lorawan_nonces);
     } else {
       RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] No nonces found in NVS");
+      memset(lorawan_nonces, 0, sizeof(lorawan_nonces));
     }
     nvs.end();
-    return false;
-  } else {
-    // If this is a repeated boot, restore nonces and session data from RTC RAM
+  }
+  node->setCallbackStorePersistence(storeNonces);
+  node->setCallbackRestorePersistence(restoreNonces);
+  node->setCallbackStoreSession(storeSession);
+  node->setCallbackRestoreSession(restoreSession);
+  if (node->loadBuffers() == RADIOLIB_ERR_NONE) {
     RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] Nonces and session data restored from RTC RAM");
-    node->setBufferNonces(lorawan_nonces);
-    node->setBufferSession(lorawan_session);
     return true;
   }
+  RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] No session restored");
+  return false;
 }
 
 bool NodePersistence::saveSession(LoRaWANNode* node) {
-  // Get the persistence data from RadioLib and copy to RTC RAM
-  memcpy(lorawan_nonces, node->getBufferNonces(), RADIOLIB_LORAWAN_NONCES_BUF_SIZE);
-  memcpy(lorawan_session, node->getBufferSession(), RADIOLIB_LORAWAN_SESSION_BUF_SIZE);
-  RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] Nonces and session data saved to RTC RAM");
-  // Store the nonces in flash
-  nvs.begin("lorawan");
-  if (nvs.putBytes("nonces", lorawan_nonces, RADIOLIB_LORAWAN_NONCES_BUF_SIZE) == RADIOLIB_LORAWAN_NONCES_BUF_SIZE) {
-    RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] Nonces saved to NVS. (Only actually written if changed.)");
-    nvs.end();
-    return true;
-  } else {
-    RADIOLIB_DEBUG_PROTOCOL_PRINTLN("[persist] There was a problem saving nonces to NVS");
-    nvs.end();
-    return false;
-  }
+  // RadioLib already hands over its buffers through the callbacks set in
+  // loadSession, so all that's left is making sure the nonces are in flash.
+  return saveNoncesToNVS();
 }
 
 #ifndef PERSIST_LOAD_SAVE_SESSION_ONLY 
